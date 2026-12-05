@@ -69,6 +69,14 @@ jobs:
           git update-index --cacheinfo 160000,58e5461ed3b751e4c91426b72d8686419abe9550,drivers/AppleKeyStoreState
           git ls-tree HEAD drivers/ArmCpu drivers/AppleKeyStoreState
 
+      - name: Check out the Adreno driver submodule
+        working-directory: UniXNU
+        run: |
+          # Mesa's tu_knl_darwin.cc includes NativeAdrenoABI.h from this
+          # submodule; a plain checkout leaves the directory empty.
+          git submodule update --init drivers/Adreno740
+          ls -l drivers/Adreno740/NativeAdrenoABI.h
+
       - name: Apply device-side UniXNU fixes
         working-directory: UniXNU
         run: |
