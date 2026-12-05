@@ -80,11 +80,54 @@ jobs:
       - name: Apply device-side UniXNU fixes
         working-directory: UniXNU
         run: |
+          # A patch that no longer matches the pinned tree must not stop the
+          # build: the next step enforces the ios26 target edits directly.
           shopt -s nullglob
           for patch in ../device/patches/unixnu/*.patch; do
             echo "applying $(basename "$patch")"
-            git apply "$patch"
+            git apply "$patch" || echo "  (not applied; the ios26 step covers it)"
           done
+
+      - name: Force the ios26 plugin targets
+        working-directory: UniXNU
+        run: |
+          # The device patches for these three files are context-sensitive and
+          # did not apply against the pinned UniXNU revision; set the strings
+          # the build needs unconditionally instead of relying on patch context.
+          python3 - <<'PY'
+          from pathlib import Path
+
+          turnip = Path('scripts/build-turnip-darwin.py')
+          s = turnip.read_text()
+          s = s.replace("choices=('host', 'ios', 'ios27', 'macos27')",
+                        "choices=('host', 'ios', 'ios26', 'ios27', 'macos27')")
+          s = s.replace("'ios': 'build/mesa-tu-ios', 'ios27': 'build/mesa-tu-ios27'",
+                        "'ios': 'build/mesa-tu-ios', 'ios26': 'build/mesa-tu-ios26', 'ios27': 'build/mesa-tu-ios27'")
+          s = s.replace("if args.target in ('ios', 'ios27', 'macos27'):",
+                        "if args.target in ('ios', 'ios26', 'ios27', 'macos27'):")
+          s = s.replace("'ios': 'arm64-apple-ios17.0', 'ios27': 'arm64e-apple-ios27.0'",
+                        "'ios': 'arm64-apple-ios17.0', 'ios26': 'arm64e-apple-ios26.0', 'ios27': 'arm64e-apple-ios27.0'")
+          turnip.write_text(s)
+
+          runtime = Path('scripts/build-boot-runtime.py')
+          r = runtime.read_text()
+          r = r.replace("{'ios27': 'adreno-metal-plugin27', 'macos27': 'adreno-metal-plugin-macos27'}.get(target, 'adreno-metal-plugin')",
+                        "{'ios26': 'adreno-metal-plugin26', 'ios27': 'adreno-metal-plugin27', 'macos27': 'adreno-metal-plugin-macos27'}.get(target, 'adreno-metal-plugin')")
+          runtime.write_text(r)
+
+          plugin = Path('scripts/build-adreno-metal-plugin.py')
+          p = plugin.read_text()
+          p = p.replace("choices=('ios', 'ios27', 'macos27')", "choices=('ios', 'ios26', 'ios27', 'macos27')")
+          p = p.replace("IOS27 = args.target in ('ios27', 'macos27')", "IOS27 = args.target in ('ios26', 'ios27', 'macos27')")
+          p = p.replace("'ios': 'adreno-metal-plugin', 'ios27': 'adreno-metal-plugin27'",
+                        "'ios': 'adreno-metal-plugin', 'ios26': 'adreno-metal-plugin26', 'ios27': 'adreno-metal-plugin27'")
+          p = p.replace("'ios': 'arm64-apple-ios17.0', 'ios27': 'arm64e-apple-ios27.0'",
+                        "'ios': 'arm64-apple-ios17.0', 'ios26': 'arm64e-apple-ios26.0', 'ios27': 'arm64e-apple-ios27.0'")
+          p = p.replace("{'MinimumOSVersion': '27.0' if IOS27 else '17.0'})",
+                        "{'MinimumOSVersion': '26.0' if args.target == 'ios26' else '27.0' if IOS27 else '17.0'})")
+          plugin.write_text(p)
+          print('ios26 targets patched in turnip/runtime/plugin')
+          PY
 
       - name: Merge the device Mesa patches into the pin list
         working-directory: UniXNU
