@@ -1,0 +1,160 @@
+name: macOS GPU plugin build
+
+# Builds the NativeAdrenoMetal plug-in (Mesa Turnip + AdrenoMetal) for the zeus
+# iOS 26 target on a GitHub macOS runner, then packs it into the GPU addon file
+# the boot payload hands to the kernel. Manual only: the first build compiles
+# the pinned Mesa tree, which takes tens of minutes, and the artifact is a
+# plug-in bundle plus the addon bin (no Apple images).
+#
+# Back on the Windows host: unixnu build payload --gpu-addon gpuaddon26.bin
+# and boot with gpu-addon=1; the kernel writes the files below
+# /private/var/ngpu and bindfs-unions them over /System/Library/Extensions.
+# The 14.8 GiB root volume is not touched.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Build the published-mode plug-in (NativeAdrenoMetal.publish marker)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpu-plugin-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plugin:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      UNIXNU_DEVICE: ${{ github.workspace }}/device
+      ADRENO_PLUGIN_DIR: ${{ github.workspace }}/UniXNU/build/adreno-metal-plugin26
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          # Pinned to the revision zeus last built and booted with. Bump
+          # deliberately, one revision at a time, as the kernel workflow does.
+          ref: 71400b5663ccb793ef4cea7302d488645011dd61
+          path: UniXNU
+          persist-credentials: false
+
+      - name: Repair stale submodule gitlinks
+        working-directory: UniXNU
+        run: |
+          # Same two stale gitlinks the kernel workflow repairs: the upstream
+          # repository no longer serves the pinned commits.
+          git update-index --cacheinfo 160000,93a5030c5d983d0ef90f0fca93879d6e36ad1ba8,drivers/ArmCpu
+          git update-index --cacheinfo 160000,58e5461ed3b751e4c91426b72d8686419abe9550,drivers/AppleKeyStoreState
+          git ls-tree HEAD drivers/ArmCpu drivers/AppleKeyStoreState
+
+      - name: Apply device-side UniXNU fixes
+        working-directory: UniXNU
+        run: |
+          shopt -s nullglob
+          for patch in ../device/patches/unixnu/*.patch; do
+            echo "applying $(basename "$patch")"
+            git apply "$patch"
+          done
+
+      - name: Merge the device Mesa patches into the pin list
+        working-directory: UniXNU
+        run: |
+          # zeus-plugin-build26-r2507.sh applied device/patches/mesa before
+          # build_plugin(); the plug-in build itself only reads the pin list.
+          # Copy the patches in and record them, so build_plugin() applies and
+          # validate_recorded_patches() accepts the same set.
+          python3 - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+
+          pins = Path('scripts/data/adreno-compiler-inputs.json')
+          data = json.loads(pins.read_text())
+          added = 0
+          for patch in sorted(Path('../device/patches/mesa').glob('*.patch')):
+              entry = 'patches/mesa/zeus-' + patch.name
+              if entry in data['patches']:
+                  continue
+              target = Path(entry)
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(patch, target)
+              data['patches'].append(entry)
+              added += 1
+          if added:
+              pins.write_text(json.dumps(data, indent=2) + '\n')
+          print(f'Mesa patches: {len(data["patches"])} recorded, {added} added from device')
+          PY
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install host tools
+        run: |
+          # build-turnip-darwin.py needs a bison 3.7+ (the IR3 parser), ninja,
+          # and glslangValidator for the Vulkan runtime; meson comes from the
+          # venv build_plugin() creates.
+          brew install llvm lld bison ninja glslang
+          df -h /
+
+      - name: Build the Metal plug-in
+        working-directory: UniXNU
+        run: |
+          # Same entry zeus-plugin-build26-r2507.sh uses: import the module and
+          # call build_plugin("ios26"), which checks out Mesa at its pin, applies
+          # the recorded patches, builds Turnip, then builds the bundle.
+          python3 - <<'PY'
+          import importlib.util
+
+          spec = importlib.util.spec_from_file_location("bbr", "scripts/build-boot-runtime.py")
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          print("PLUGIN", module.build_plugin("ios26"), flush=True)
+          PY
+
+      - name: Pack the GPU addon
+        working-directory: UniXNU
+        run: |
+          # make-gpu-addon.py reads ADRENO_PLUGIN_DIR (otherwise
+          # build/adreno-metal-plugin), and --publish adds the
+          # NativeAdrenoMetal.publish marker the plug-in checks at load time.
+          python3 scripts/make-gpu-addon.py --publish --no-daemon "$RUNNER_TEMP/gpuaddon26.bin"
+
+      - name: Show the result
+        working-directory: UniXNU
+        run: |
+          du -sh build/adreno-metal-plugin26/NativeAdrenoMetal.bundle
+          ls -l "$RUNNER_TEMP/gpuaddon26.bin"
+          df -h /
+
+      - name: Upload the plug-in and the GPU addon
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-adreno-metal-ios26-${{ github.run_attempt }}
+          path: |
+            build/adreno-metal-plugin26/NativeAdrenoMetal.bundle
+            ${{ runner.temp }}/gpuaddon26.bin
+          if-no-files-found: error
+          retention-days: 14
