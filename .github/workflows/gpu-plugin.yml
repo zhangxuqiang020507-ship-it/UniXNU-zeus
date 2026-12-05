@@ -171,6 +171,13 @@ jobs:
           brew install llvm lld bison ninja glslang shaderc
           df -h /
 
+      - name: Add the Rust source component
+        run: |
+          # build-adreno-metal-bridge.py builds arm64e std from rust-src with
+          # `cargo +1.98.0 -Z build-std`; the runner toolchain lacks rust-src.
+          rustup toolchain install 1.98.0 --profile minimal
+          rustup component add rust-src --toolchain 1.98.0-aarch64-apple-darwin
+
       - name: Build the Metal plug-in
         working-directory: UniXNU
         run: |
