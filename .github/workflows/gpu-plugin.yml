@@ -69,14 +69,16 @@ jobs:
           git update-index --cacheinfo 160000,58e5461ed3b751e4c91426b72d8686419abe9550,drivers/AppleKeyStoreState
           git ls-tree HEAD drivers/ArmCpu drivers/AppleKeyStoreState
 
-      - name: Check out the Adreno driver submodule
+      - name: Check out the graphics build submodules
         working-directory: UniXNU
         run: |
-          # Mesa's tu_knl_darwin.cc needs NativeAdrenoABI.h from Adreno740 and
-          # the Metal bridge needs AdrenoMetal/bridge/patches; a plain checkout
-          # leaves both submodule directories empty.
-          git submodule update --init drivers/Adreno740 drivers/AdrenoMetal
-          ls -l drivers/Adreno740/NativeAdrenoABI.h
+          # Turnip needs the Adreno740 ABI, the Metal bridge needs AdrenoMetal,
+          # and the plugin links AdrenoPM4.c into the bundle.
+          git submodule update --init drivers/Adreno740 drivers/AdrenoMetal kits/AdrenoPM4
+          test -s drivers/Adreno740/NativeAdrenoABI.h
+          test -d drivers/AdrenoMetal/bridge/patches
+          test -s kits/AdrenoPM4/AdrenoPM4.c
+          test -s kits/AdrenoPM4/AdrenoPM4.h
 
       - name: Apply device-side UniXNU fixes
         working-directory: UniXNU
