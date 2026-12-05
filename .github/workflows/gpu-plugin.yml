@@ -168,7 +168,7 @@ jobs:
           # build-turnip-darwin.py needs a bison 3.7+ (the IR3 parser), ninja,
           # and glslangValidator for the Vulkan runtime; meson comes from the
           # venv build_plugin() creates.
-          brew install llvm lld bison ninja glslang
+          brew install llvm lld bison ninja glslang shaderc
           df -h /
 
       - name: Build the Metal plug-in
