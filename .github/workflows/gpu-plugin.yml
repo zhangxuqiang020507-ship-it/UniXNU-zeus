@@ -72,9 +72,10 @@ jobs:
       - name: Check out the Adreno driver submodule
         working-directory: UniXNU
         run: |
-          # Mesa's tu_knl_darwin.cc includes NativeAdrenoABI.h from this
-          # submodule; a plain checkout leaves the directory empty.
-          git submodule update --init drivers/Adreno740
+          # Mesa's tu_knl_darwin.cc needs NativeAdrenoABI.h from Adreno740 and
+          # the Metal bridge needs AdrenoMetal/bridge/patches; a plain checkout
+          # leaves both submodule directories empty.
+          git submodule update --init drivers/Adreno740 drivers/AdrenoMetal
           ls -l drivers/Adreno740/NativeAdrenoABI.h
 
       - name: Apply device-side UniXNU fixes
