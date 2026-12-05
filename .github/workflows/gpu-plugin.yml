@@ -72,11 +72,12 @@ jobs:
       - name: Check out the graphics build submodules
         working-directory: UniXNU
         run: |
-          # Turnip needs the Adreno740 ABI, the Metal bridge needs AdrenoMetal,
-          # and the plugin links AdrenoPM4.c into the bundle.
-          git submodule update --init drivers/Adreno740 drivers/AdrenoMetal kits/AdrenoPM4
+          # Match the local include closure of the iOS plugin.
+          git submodule update --init drivers/Adreno740 drivers/AdrenoMetal drivers/GopFramebuffer kits/AdrenoPM4
           test -s drivers/Adreno740/NativeAdrenoABI.h
           test -d drivers/AdrenoMetal/bridge/patches
+          test -s drivers/GopFramebuffer/NativeGOPWire.h
+          test -s drivers/GopFramebuffer/NativeHalfCodes.h
           test -s kits/AdrenoPM4/AdrenoPM4.c
           test -s kits/AdrenoPM4/AdrenoPM4.h
 
@@ -172,6 +173,34 @@ jobs:
           # venv build_plugin() creates.
           brew install llvm lld bison ninja glslang shaderc
           df -h /
+
+      - name: Check plugin sources with the iPhoneOS SDK
+        working-directory: UniXNU
+        run: |
+          # Check the Objective-C++ sources before building Turnip and the Rust archive.
+          # Prepare the same pinned Mesa checkout that build_plugin() will reuse.
+          python3 - <<'PY'
+          import importlib.util
+          import json
+
+          spec = importlib.util.spec_from_file_location("bbr", "scripts/build-boot-runtime.py")
+          runtime = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(runtime)
+          pins = json.loads((runtime.ROOT / "scripts/data/adreno-compiler-inputs.json").read_text())
+          mesa = runtime.ROOT / ".cache/mesa-work"
+          if runtime.checkout(mesa, pins["mesa"]):
+              for patch in pins["patches"]:
+                  runtime.run("git", "-C", mesa, "apply", runtime.ROOT / patch)
+          runtime.validate_recorded_patches(runtime.ROOT, mesa, pins)
+          PY
+          python3 scripts/gen-turnip-smoke-shaders.py
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun clang++ -target arm64e-apple-ios26.0 -isysroot "$sdk" \
+            -O2 -std=c++17 -fobjc-arc -Wall -Wextra -Werror -Wno-deprecated-declarations \
+            '-DNATIVE_METAL_BUILD_ID="0000000000000000000000000000000000000000000000000000000000000000"' \
+            -I drivers/Adreno740 -I kits/AdrenoPM4 -I .cache/mesa-work/include -I build/turnip-smoke \
+            -fsyntax-only drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm \
+            drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm
 
       - name: Add the Rust source component
         run: |
